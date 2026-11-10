@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     ingest_api_key: str = ""
+    # Comma-separated numbers DELETE /system/test-data is allowed to erase.
+    test_numbers: str = "910000000001"
 
     webhook_verify_token: str = ""
     webhook_shared_secret: str = ""

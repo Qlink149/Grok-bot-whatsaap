@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 from pymongo.errors import DuplicateKeyError
 
+from app.config import get_settings
 from app.db import ensure_indexes, get_db
-from app.services.normalize import NormalizedMessage, StatusUpdate, as_utc
+from app.services.normalize import NormalizedMessage, StatusUpdate, as_utc, normalize_number
 from app.storage.factory import get_storage
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,10 @@ def _merge_media(old: dict | None, new: dict | None) -> dict | None:
         if key == "stored" and old.get("stored"):
             continue
         merged[key] = value
-    if old.get("stored") and old.get("url"):
+    if new.get("storage_key"):
+        merged["storage_key"] = new["storage_key"]
+        merged["stored"] = True
+    elif old.get("stored") and old.get("url"):
         merged["url"] = old["url"]
         merged["stored"] = True
     return merged
@@ -333,6 +337,40 @@ def get_contact(number: str, db=None) -> dict | None:
     database = db if db is not None else get_db()
     doc = database.contacts.find_one({"number": number})
     return serialize_contact(doc) if doc else None
+
+
+def delete_test_number(number: str, db=None) -> dict:
+    """Erase one allowlisted number. Does not touch object storage or other contacts."""
+    database = db if db is not None else get_db()
+    normalized = normalize_number(number)
+    allowed = {
+        normalize_number(part)
+        for part in get_settings().test_numbers.split(",")
+        if part.strip()
+    }
+    if not normalized or normalized not in allowed:
+        return {"allowed": False, "number": normalized}
+    owned = list(database.messages.find({"number": normalized}, {"provider_id": 1, "external_id": 1}))
+    ids = [value for doc in owned for value in (doc.get("provider_id"), doc.get("external_id")) if value]
+    messages = database.messages.delete_many({"number": normalized})
+    event_filter: dict = {"number": normalized}
+    if ids:
+        event_filter = {
+            "$or": [
+                {"number": normalized},
+                {"message_id": {"$in": ids}},
+                {"message_ids": {"$in": ids}},
+            ]
+        }
+    events = database.status_events.delete_many(event_filter)
+    contacts = database.contacts.delete_many({"number": normalized})
+    return {
+        "allowed": True,
+        "number": normalized,
+        "messages": messages.deleted_count,
+        "status_events": events.deleted_count,
+        "contacts": contacts.deleted_count,
+    }
 
 
 def update_contact(number: str, *, display_name=None, notes=None, tags=None, db=None) -> dict | None:

@@ -293,6 +293,16 @@ def _explicit_type(record: dict) -> str:
     return {"voice": "audio", "file": "document", "sticker": "image", "img": "image"}.get(explicit, explicit)
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return False
+
+
 def _delivery_for_outbound(http_status: int | None, provider_response: str | None) -> str | None:
     if http_status is not None and 200 <= http_status < 300:
         return "sent"
@@ -368,7 +378,12 @@ def normalize_log_record(record: dict, source: str = "import") -> NormalizedMess
 
     media_id_value = pick(record, "media_id", "mediaId")
     media_id = str(media_id_value) if media_id_value else None
-    path = pick(record, "audio", "media", "file")
+    path = pick(record, "audio", "file", "media_url")
+    nested_media = record.get("media") if isinstance(record.get("media"), dict) else None
+    if isinstance(record.get("media"), str):
+        path = path or record.get("media")
+    elif nested_media:
+        path = path or nested_media.get("url") or nested_media.get("source_url")
     path = str(path) if path else None
     media_url = path if path and path.startswith(("http://", "https://")) else None
     original_path = path if path and not media_url else None
@@ -392,6 +407,14 @@ def normalize_log_record(record: dict, source: str = "import") -> NormalizedMess
     delivery = _delivery_for_outbound(http_status, provider_response) if direction == "out" else None
     name = record.get("name")
     name = str(name).strip() if name else None
+    storage_key = pick(record, "storage_key", "storageKey")
+    stored_value = record.get("stored")
+    if nested_media:
+        storage_key = storage_key or nested_media.get("storage_key") or nested_media.get("storageKey")
+        if stored_value is None and "stored" in nested_media:
+            stored_value = nested_media.get("stored")
+    storage_key = str(storage_key).strip() if storage_key else None
+    stored = bool(storage_key) or _as_bool(stored_value)
 
     key = dedupe_key_for(
         direction=direction,
@@ -420,6 +443,8 @@ def normalize_log_record(record: dict, source: str = "import") -> NormalizedMess
         media_url=media_url,
         media_filename=filename,
         original_path=original_path,
+        storage_key=storage_key,
+        stored=stored,
         http_status=http_status,
         provider_response=provider_response,
         delivery_status=delivery,

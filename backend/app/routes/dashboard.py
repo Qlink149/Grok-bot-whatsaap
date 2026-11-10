@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth import read_user
 from app.services.normalize import parse_ts
 from app.services.repository import (
+    delete_test_number,
     get_contact,
     list_contacts,
     list_conversations,
@@ -72,6 +73,24 @@ def patch_contact(number: str, body: ContactUpdate):
 @router.get("/templates")
 def templates():
     return {"templates": list_templates()}
+
+
+@router.delete("/test-data")
+def delete_test_data(number: str = Query(...), user: dict = Depends(read_user)):
+    if user.get("role") not in {"admin", "superadmin"}:
+        raise HTTPException(status_code=403, detail="Admin only")
+    if not number.strip():
+        raise HTTPException(status_code=400, detail="number is required")
+    result = delete_test_number(number)
+    if not result["allowed"]:
+        raise HTTPException(status_code=403, detail="Number is not on the test-data allowlist")
+    return {
+        "ok": True,
+        "number": result["number"],
+        "messages": result["messages"],
+        "status_events": result["status_events"],
+        "contacts": result["contacts"],
+    }
 
 
 @router.get("/stats")

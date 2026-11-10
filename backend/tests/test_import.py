@@ -4,9 +4,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.config import reset_settings_cache
 from app.db import get_db
 from app.services.importer import import_records, load_jsonl
 from app.services.normalize import normalize_log_record
+from app.storage.factory import reset_storage_warning
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "log_schema_samples.jsonl"
 BACKEND = Path(__file__).resolve().parents[1]
@@ -234,3 +236,131 @@ def test_ingest_requires_api_key_and_is_idempotent(client):
     listed = client.post("/ingest", content=lines, headers={**headers, "Content-Type": "application/x-ndjson"})
     assert listed.status_code == 200
     assert listed.json()["unchanged"] == 1
+
+
+VOICE = {
+    "ts": "2026-11-02T10:00:00Z",
+    "direction": "in",
+    "number": "910000000001",
+    "id": "wamid.VOICE1",
+    "type": "audio",
+    "text": "[voice] hello there",
+    "transcript": "hello there",
+    "media_url": "https://s3.ca-east-006.backblazeb2.com/bucket/old?X-Amz-Expires=604800",
+}
+
+
+def test_storage_key_marks_imported_media_stored():
+    message = normalize_log_record({**VOICE, "storage_key": "clara-whatsapp/abc_note.ogg"})
+    assert message.storage_key == "clara-whatsapp/abc_note.ogg"
+    assert message.stored is True
+    assert message.media_url.startswith("https://s3.ca-east-006.backblazeb2.com/")
+
+
+def test_reingest_storage_key_updates_and_resigns(client, monkeypatch):
+    headers = {"X-API-Key": "ingest-test-key"}
+    first = client.post("/ingest", json=VOICE, headers=headers)
+    assert first.status_code == 200
+    assert first.json()["inserted"] == 1
+    original = get_db().messages.find_one({"external_id": "wamid.VOICE1"})
+    assert original["media"]["stored"] is False
+    assert "X-Amz-Expires" in original["media"]["url"]
+
+    enriched = {**VOICE, "storage_key": "clara-whatsapp/abc_note.ogg", "stored": True}
+    second = client.post("/ingest", json=enriched, headers=headers)
+    assert second.json()["inserted"] == 0
+    assert second.json()["updated"] == 1
+    saved = get_db().messages.find_one({"external_id": "wamid.VOICE1"})
+    assert saved["media"]["storage_key"] == "clara-whatsapp/abc_note.ogg"
+    assert saved["media"]["stored"] is True
+
+    third = client.post("/ingest", json=enriched, headers=headers)
+    assert third.json()["updated"] == 0
+    assert third.json()["unchanged"] == 1
+
+    class FakeS3:
+        def put_object(self, **kwargs):
+            raise AssertionError("reading a thread must not upload")
+
+        def generate_presigned_url(self, operation, Params, ExpiresIn):
+            assert operation == "get_object"
+            assert Params["Key"] == "clara-whatsapp/abc_note.ogg"
+            return f"https://signed.example/{Params['Key']}"
+
+    monkeypatch.setattr("app.storage.b2.boto3.client", lambda *args, **kwargs: FakeS3())
+    monkeypatch.setenv("STORAGE_BACKEND", "b2")
+    monkeypatch.setenv("B2_KEY_ID", "key")
+    monkeypatch.setenv("B2_APPLICATION_KEY", "secret")
+    monkeypatch.setenv("B2_BUCKET_NAME", "clara-media")
+    monkeypatch.setenv("B2_S3_ENDPOINT", "https://s3.ca-east-006.backblazeb2.com")
+    reset_settings_cache()
+    reset_storage_warning()
+    assert client.post("/system/auth/login", json={"username": "admin", "password": "secret"}).status_code == 200
+    thread = client.get("/system/conversations/910000000001/messages")
+    assert thread.status_code == 200
+    assert thread.json()["messages"][0]["media"]["url"] == "https://signed.example/clara-whatsapp/abc_note.ogg"
+    reset_settings_cache()
+    reset_storage_warning()
+
+
+def test_delete_test_data_is_admin_and_allowlist_only(client):
+    headers = {"X-API-Key": "ingest-test-key"}
+    keep = {
+        "ts": "2026-11-03T10:00:00Z",
+        "direction": "out",
+        "number": "919800000000",
+        "text": "keep me",
+        "http": 200,
+        "resp": '{"messages":[{"id":"keep-1"}]}',
+    }
+    drop = {
+        "ts": "2026-11-03T10:05:00Z",
+        "direction": "in",
+        "number": "910000000001",
+        "id": "wamid.TEST1",
+        "text": "delete me",
+    }
+    assert client.post("/ingest", json={"records": [keep, drop]}, headers=headers).status_code == 200
+    database = get_db()
+    database.status_events.insert_one(
+        {
+            "dedupe_key": "st:test-delivered",
+            "message_id": "wamid.TEST1",
+            "message_ids": ["wamid.TEST1"],
+            "status": "delivered",
+            "number": "",
+            "ts": database.messages.find_one({"external_id": "wamid.TEST1"})["ts"],
+        }
+    )
+    database.status_events.insert_one(
+        {
+            "dedupe_key": "st:keep-sent",
+            "message_id": "keep-1",
+            "message_ids": ["keep-1"],
+            "status": "sent",
+            "number": "919800000000",
+            "ts": database.messages.find_one({"provider_id": "keep-1"})["ts"],
+        }
+    )
+
+    anonymous = client.delete("/system/test-data", params={"number": "910000000001"})
+    assert anonymous.status_code == 401
+
+    assert client.post("/system/auth/login", json={"username": "admin", "password": "secret"}).status_code == 200
+    forbidden = client.delete("/system/test-data", params={"number": "919800000000"})
+    assert forbidden.status_code == 403
+    assert database.messages.count_documents({"number": "919800000000"}) == 1
+
+    removed = client.delete("/system/test-data", params={"number": "+910000000001"})
+    assert removed.status_code == 200
+    body = removed.json()
+    assert body["number"] == "910000000001"
+    assert body["messages"] == 1
+    assert body["contacts"] == 1
+    assert body["status_events"] == 1
+    assert database.messages.count_documents({"number": "910000000001"}) == 0
+    assert database.contacts.count_documents({"number": "910000000001"}) == 0
+    assert database.status_events.count_documents({"message_id": "wamid.TEST1"}) == 0
+    assert database.messages.count_documents({"number": "919800000000"}) == 1
+    assert database.contacts.count_documents({"number": "919800000000"}) == 1
+    assert database.status_events.count_documents({"message_id": "keep-1"}) == 1

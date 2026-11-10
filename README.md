@@ -88,7 +88,8 @@ Local paths in the log (`/workspace/...`, `media/note.ogg`) are kept as metadata
 | POST | `/system/conversations/{number}/send` | cookie | Always 403. Nothing is sent |
 | POST | `/webhook/gupshup` and `/webhook/whatsapp` | optional secret | Inbound messages and status events |
 | GET | `/webhook/whatsapp` | verify token | Meta `hub.challenge` handshake |
-| POST | `/ingest` | `X-API-Key` | Agent log lines |
+| POST | `/ingest` | `X-API-Key` | Agent log lines. `storage_key` marks the file as already in B2 |
+| DELETE | `/system/test-data?number=` | admin cookie | Erases that number's messages, status events, and contact. The number must be in `TEST_NUMBERS` |
 | GET | `/health` | none | Process up, Mongo ping |
 
 Status events (`sent`, `delivered`, `read`, `failed`, `enqueued`) update the matching outbound row and are kept on their own. A later weaker status does not downgrade a delivered or read message. A status that arrives before the send is ingested is applied when the send lands.
