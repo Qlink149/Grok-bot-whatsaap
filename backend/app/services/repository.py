@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -9,7 +10,9 @@ from pymongo.errors import DuplicateKeyError
 
 from app.db import ensure_indexes, get_db
 from app.services.normalize import NormalizedMessage, StatusUpdate, as_utc
+from app.storage.factory import get_storage
 
+logger = logging.getLogger(__name__)
 STATUS_RANK = {"queued": 1, "sent": 2, "delivered": 3, "read": 4}
 WINDOW = timedelta(hours=24)
 IST_OFFSET = timezone(timedelta(hours=5, minutes=30))
@@ -208,6 +211,21 @@ def _iso(value) -> str | None:
     return stamped.isoformat()
 
 
+def _playback_url(media: dict) -> str | None:
+    key = media.get("storage_key")
+    if media.get("stored") and key:
+        try:
+            storage = get_storage()
+        except ValueError:
+            storage = None
+        if storage is not None and hasattr(storage, "url_for"):
+            try:
+                return storage.url_for(key)
+            except Exception:
+                logger.exception("Could not sign a Backblaze download URL")
+    return media.get("url")
+
+
 def serialize_message(doc: dict) -> dict:
     media = doc.get("media") if isinstance(doc.get("media"), dict) else None
     public_media = None
@@ -215,7 +233,7 @@ def serialize_message(doc: dict) -> dict:
     if kind:
         public_media = {
             "kind": kind,
-            "url": (media or {}).get("url"),
+            "url": _playback_url(media or {}),
             "filename": (media or {}).get("filename"),
             "content_type": (media or {}).get("content_type"),
             "media_id": (media or {}).get("media_id"),

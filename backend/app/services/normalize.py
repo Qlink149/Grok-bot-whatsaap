@@ -179,6 +179,7 @@ class NormalizedMessage:
     media_content_type: str | None = None
     original_path: str | None = None
     stored_url: str | None = None
+    storage_key: str | None = None
     stored: bool = False
     http_status: int | None = None
     provider_response: str | None = None
@@ -191,7 +192,7 @@ class NormalizedMessage:
     def to_doc(self) -> dict:
         media = None
         if self.type in {"image", "audio", "video", "document"} or any(
-            [self.media_id, self.media_url, self.stored_url, self.original_path, self.transcript]
+            [self.media_id, self.media_url, self.stored_url, self.storage_key, self.original_path, self.transcript]
         ):
             url = self.stored_url or (self.media_url if self.media_url and self.media_url.startswith("http") else None)
             media = {
@@ -199,10 +200,11 @@ class NormalizedMessage:
                 "media_id": self.media_id,
                 "source_url": self.media_url,
                 "url": url,
+                "storage_key": self.storage_key,
                 "filename": self.media_filename,
                 "content_type": self.media_content_type,
                 "original_path": self.original_path,
-                "stored": bool(self.stored and self.stored_url),
+                "stored": bool(self.stored and (self.storage_key or self.stored_url)),
             }
         return {
             "dedupe_key": self.dedupe_key,

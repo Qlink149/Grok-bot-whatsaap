@@ -31,17 +31,17 @@ class Settings(BaseSettings):
     whatsapp_graph_version: str = "v21.0"
     gupshup_api_key: str = ""
 
-    # cloudinary | b2 | none. Empty credentials skip upload and keep the source URL.
-    storage_backend: str = "cloudinary"
+    # b2 (default) | cloudinary | none. Empty credentials skip upload.
+    storage_backend: str = "b2"
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""
     cloudinary_api_secret: str = ""
     b2_key_id: str = ""
     b2_application_key: str = ""
-    b2_bucket: str = ""
-    b2_endpoint: str = ""
-    b2_region: str = "us-west-004"
+    b2_bucket_name: str = ""
+    b2_s3_endpoint: str = ""
     b2_public_url_base: str = ""
+    b2_presign_expires_seconds: int = 24 * 60 * 60
 
     model_config = SettingsConfigDict(
         env_file=(str(_BACKEND_DIR / ".env"), str(_REPO_DIR / ".env")),

@@ -95,11 +95,20 @@ Status events (`sent`, `delivered`, `read`, `failed`, `enqueued`) update the mat
 
 ## Object storage
 
-`STORAGE_BACKEND=cloudinary` (default) or `b2`. If the selected credentials are empty, the message is still stored and `media.stored` stays false. The dashboard shows a placeholder plus the caption or transcript.
+Backblaze B2 is the storage path. `STORAGE_BACKEND` defaults to `b2`. The bucket is treated as private: the API stores the object key and returns a presigned GET URL when the dashboard loads a thread, so playback links are not frozen at upload time. `B2_PRESIGN_EXPIRES_SECONDS` defaults to 86400 (one day) and can be from 60 to 604800.
 
-Cloudinary: images use the image resource type, audio and video use the video resource type so the browser can play them, and documents are raw files.
+Required B2 variables:
 
-B2: S3 `PutObject` against `B2_ENDPOINT`. Set `B2_PUBLIC_URL_BASE` (for example a public bucket URL or Cloudflare domain) so links do not expire. Without it, the saved URL is presigned for 7 days.
+| Variable | Example |
+| --- | --- |
+| `B2_KEY_ID` | application key id |
+| `B2_APPLICATION_KEY` | application key |
+| `B2_BUCKET_NAME` | bucket name |
+| `B2_S3_ENDPOINT` | `https://s3.ca-east-006.backblazeb2.com` |
+
+The region is the label inside that host (`ca-east-006`). There is no separate region variable. Optional `B2_PUBLIC_URL_BASE` is only for a bucket or download domain that is actually public; leave it empty. Optional `B2_PRESIGN_EXPIRES_SECONDS` changes the presign lifetime.
+
+If those four values are empty, the message is still stored and the dashboard shows a placeholder. Cloudinary remains available by setting `STORAGE_BACKEND=cloudinary` plus `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. Those credentials are not required for B2 or for the app to boot.
 
 Inbound media download:
 
@@ -131,11 +140,11 @@ Gupshup retries when the callback is not a 2xx. The handler stores the message b
 
 Create two projects from this repo.
 
-**API.** Root directory `backend`. Framework: Other. The Python entry is `backend/api/index.py` (`vercel.json` routes every path to it). Set the env vars from `.env.example`. `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true` so the dashboard on another host can send the cookie. `CORS_ORIGINS` must be the dashboard origin, not `*`.
+**API.** Root directory `backend`. Framework: FastAPI (Other is fine if the picker does not list it). Python 3.12 comes from `backend/.python-version`. Vercel uses the `app` object in `backend/app/main.py`; `vercel.json` sets that function's `maxDuration` to 60 seconds. Set the env vars from `.env.example`, including the four `B2_*` values. `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true` so the dashboard on another host can send the cookie. `CORS_ORIGINS` must be the dashboard origin, not `*`.
 
-**Dashboard.** Root directory `dashboard`. Framework: Vite. Set `VITE_API_URL` to the API origin (no trailing slash), for example `https://clara-whatsapp-api.vercel.app`. `VITE_ENABLE_DASHBOARD_SEND` stays `false`.
+**Dashboard.** Root directory `dashboard`. Framework: Vite. `vercel.json` rewrites client routes to `index.html`. Set `VITE_API_URL` to the backend project's URL with no trailing slash, for example `https://clara-whatsapp-api.vercel.app`. `VITE_ENABLE_DASHBOARD_SEND` stays `false`.
 
-Redeploy the dashboard after changing `VITE_*` values; Vite inlines them at build time.
+Redeploy the dashboard after changing `VITE_API_URL`; Vite inlines it at build time. Leave it empty for local `npm run dev`, which proxies to `http://127.0.0.1:8000`.
 
 ## Environment variables
 
@@ -150,11 +159,13 @@ See `.env.example`. The ones that matter on day one:
 | `INGEST_API_KEY` | yes, for the agent | Header `X-API-Key` |
 | `CORS_ORIGINS` | yes, in production | Dashboard origin |
 | `COOKIE_SAMESITE` / `COOKIE_SECURE` | production | `none` / `true` across Vercel hosts |
-| `STORAGE_BACKEND` | no | `cloudinary`, `b2`, or `none` |
-| `CLOUDINARY_*` or `B2_*` | for media upload | Placeholders until credentials exist |
+| `STORAGE_BACKEND` | no | Defaults to `b2`. `cloudinary` and `none` are optional |
+| `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`, `B2_S3_ENDPOINT` | for media upload | Private bucket. Region comes from the endpoint |
+| `B2_PUBLIC_URL_BASE`, `B2_PRESIGN_EXPIRES_SECONDS` | no | Public download base, or presign lifetime |
+| `CLOUDINARY_*` | no | Only if `STORAGE_BACKEND=cloudinary` |
 | `GUPSHUP_API_KEY` / `WHATSAPP_TOKEN` | for media download | Not used to send |
 | `WEBHOOK_VERIFY_TOKEN` | for Meta GET verify | |
-| `VITE_API_URL` | production dashboard | Empty in local dev |
+| `VITE_API_URL` | dashboard project | Backend project URL. Empty in local dev |
 | `VITE_ENABLE_DASHBOARD_SEND` | no | Must stay false. No send client exists |
 
 ## What is left

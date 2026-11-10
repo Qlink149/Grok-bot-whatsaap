@@ -94,7 +94,8 @@ def maybe_store_media(message: NormalizedMessage) -> NormalizedMessage:
         logger.exception("Object storage upload failed")
         return message
     message.stored_url = uploaded.get("url")
-    message.stored = bool(message.stored_url)
+    message.storage_key = uploaded.get("public_id")
+    message.stored = bool(message.storage_key or message.stored_url)
     message.media_content_type = message.media_content_type or content_type
     message.media_filename = message.media_filename or filename
     return message
