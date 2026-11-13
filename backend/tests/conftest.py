@@ -9,6 +9,7 @@ os.environ["INGEST_API_KEY"] = "ingest-test-key"
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["COOKIE_SAMESITE"] = "lax"
 os.environ["STORAGE_BACKEND"] = "none"
+os.environ["TRANSLATE_ENABLED"] = "false"
 os.environ["WEBHOOK_VERIFY_TOKEN"] = "verify-token"
 os.environ["CORS_ORIGINS"] = "http://localhost:5173"
 

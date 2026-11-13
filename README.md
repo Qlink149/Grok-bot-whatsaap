@@ -70,6 +70,10 @@ curl -X POST http://127.0.0.1:8000/ingest \
 
 `POST /ingest/messages` with `{"records":[...]}` or one JSON object does the same thing. `INGEST_API_KEY` must be set or the route returns 503.
 
+Rows may include `storage_key` when the file is already in B2. A caption that only has a temporary link, such as `story.jpg https://litter.catbox.moe/abc.jpg`, is treated as media: the filename and URL are kept, and ingest tries to copy the file into B2. That copy is best-effort and never fails the ingest. Until a `storage_key` exists, the thread shows the media type, filename, and an Open original link instead of a broken image. Once the file is stored, the raw URL is left out of the caption.
+
+Non-English text and voice transcripts are translated to English with the MyMemory API (no key, `de=yogansh@claraai.tech`), in 480-character chunks. Croatian and Bosnian are requested as Serbian. Results are cached in Mongo by sha1 of the text. Detection uses `langdetect`. A translation failure is skipped and retried on a later read. The thread shows a Translate toggle on those bubbles, and Translate all in the header (remembered for the chat in the browser session).
+
 Local paths in the log (`/workspace/...`, `media/note.ogg`) are kept as metadata. Only `http`/`https` media is eligible for object storage, and only when a webhook or ingest is handled while storage credentials are configured. Historical files that live on another machine are not uploaded.
 
 ## API

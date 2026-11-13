@@ -9,9 +9,10 @@ from fastapi.responses import PlainTextResponse
 
 from app.auth import _equal
 from app.config import get_settings
-from app.services.media import maybe_store_media
+from app.services.media import archive_remote_media, maybe_store_media
 from app.services.normalize import parse_webhook
 from app.services.repository import apply_status, upsert_message
+from app.services.translate import remember_message
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["webhook"])
@@ -58,7 +59,13 @@ def _store(payload) -> dict:
     stored = 0
     for message in messages:
         maybe_store_media(message)
+        if not message.storage_key:
+            archive_remote_media(message)
         upsert_message(message)
+        try:
+            remember_message(message)
+        except Exception:
+            logger.exception("Translation skipped for webhook message")
         stored += 1
     status_count = 0
     for status in statuses:

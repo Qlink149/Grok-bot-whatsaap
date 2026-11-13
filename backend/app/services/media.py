@@ -99,3 +99,16 @@ def maybe_store_media(message: NormalizedMessage) -> NormalizedMessage:
     message.media_content_type = message.media_content_type or content_type
     message.media_filename = message.media_filename or filename
     return message
+
+
+def archive_remote_media(message: NormalizedMessage) -> NormalizedMessage:
+    """Best-effort copy of a remote media URL into B2. Never raises."""
+    try:
+        if message.storage_key or message.type not in MEDIA_TYPES:
+            return message
+        if not message.media_url or not message.media_url.startswith(("http://", "https://")):
+            return message
+        return maybe_store_media(message)
+    except Exception:
+        logger.exception("Skipping media archive")
+        return message

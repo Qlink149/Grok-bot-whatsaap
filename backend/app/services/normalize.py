@@ -21,6 +21,29 @@ LOOSE_MEDIA_RE = re.compile(
 MEDIA_KIND = {"voice": "audio", "audio": "audio", "image": "image", "video": "video", "document": "document"}
 PROVIDER_ID_RE = re.compile(r'"id"\s*:\s*"([^"\\]+)"')
 FILENAME_RE = re.compile(r"\.[A-Za-z0-9]{2,5}$")
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+EMBEDDED_FILE_RE = re.compile(
+    r"([\w][\w .()\-]{0,100}?\.(?:jpg|jpeg|png|gif|webp|pdf|ogg|mp3|m4a|opus|mp4|mov|webm|docx?|txt))",
+    re.I,
+)
+EXT_KIND = {
+    "jpg": "image",
+    "jpeg": "image",
+    "png": "image",
+    "gif": "image",
+    "webp": "image",
+    "ogg": "audio",
+    "mp3": "audio",
+    "m4a": "audio",
+    "opus": "audio",
+    "mp4": "video",
+    "mov": "video",
+    "webm": "video",
+    "pdf": "document",
+    "doc": "document",
+    "docx": "document",
+    "txt": "document",
+}
 
 MESSAGE_TYPES = {"text", "image", "audio", "video", "document", "template", "note"}
 STATUS_MAP = {
@@ -426,7 +449,7 @@ def normalize_log_record(record: dict, source: str = "import") -> NormalizedMess
         media_id=media_id,
         template=template,
     )
-    return NormalizedMessage(
+    message = NormalizedMessage(
         dedupe_key=key,
         direction=direction,
         number=number,
@@ -451,6 +474,35 @@ def normalize_log_record(record: dict, source: str = "import") -> NormalizedMess
         source=source,
         raw=record,
     )
+    _enrich_embedded_media(message)
+    return message
+
+
+def _clean_url(url: str) -> str:
+    return url.rstrip(").,;]>\"'")
+
+
+def _enrich_embedded_media(message: NormalizedMessage) -> None:
+    """Pull a filename and http URL out of captions like '[image] name.jpg https://...'."""
+    urls = [_clean_url(match) for match in URL_RE.findall(message.text or "")]
+    if message.media_url:
+        urls = [message.media_url, *[url for url in urls if url != message.media_url]]
+    filename = message.media_filename
+    if not filename:
+        found = EMBEDDED_FILE_RE.search(message.text or "")
+        if found:
+            filename = found.group(1).strip()
+    kind = message.type if message.type in {"image", "audio", "video", "document"} else None
+    if not kind and filename and "." in filename:
+        kind = EXT_KIND.get(filename.rsplit(".", 1)[-1].lower())
+    if not kind:
+        return
+    if message.type == "text":
+        message.type = kind
+    if filename and not message.media_filename:
+        message.media_filename = filename
+    if not message.media_url and urls:
+        message.media_url = urls[0]
 
 
 def _status_update(ids: list[str], status: str, number: str, ts: datetime, error: dict | None, raw: dict) -> StatusUpdate | None:

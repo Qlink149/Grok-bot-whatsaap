@@ -37,17 +37,27 @@ function overlaps(left, right) {
   return a.slice(0, 40) === b.slice(0, 40) || a.startsWith(b.slice(0, 40)) || b.startsWith(a.slice(0, 40))
 }
 
+function kindLabel(kind) {
+  if (kind === 'audio') return 'Voice note'
+  if (kind === 'image') return 'Image'
+  if (kind === 'video') return 'Video'
+  if (kind === 'document') return 'Document'
+  return 'File'
+}
+
 function MediaBlock({ message }) {
   const media = message.media
   if (!media) return null
   const caption = message.text && !overlaps(message.text, message.transcript) ? message.text : ''
   if (!media.url) {
-    const label = media.filename || (media.kind === 'audio' ? 'Voice note' : media.kind === 'image' ? 'Image' : media.kind === 'video' ? 'Video' : 'Document')
     return (
       <div className="mb-1">
         <div className="rounded-lg border border-dashed border-black/15 bg-black/5 px-3 py-2 text-xs">
-          {label} is not in storage yet
-          {media.media_id ? <span className="block opacity-70 mt-0.5">media id {media.media_id}</span> : null}
+          <div className="font-medium">{kindLabel(media.kind)}{media.filename ? ` · ${media.filename}` : ''}</div>
+          <div className="mt-0.5 opacity-70">Not in storage</div>
+          {media.original_url && (
+            <a href={media.original_url} target="_blank" rel="noreferrer" className="mt-1 inline-block underline">Open original</a>
+          )}
         </div>
         {caption ? <div className="mt-1"><MessageText text={caption} /></div> : null}
       </div>
@@ -86,7 +96,26 @@ function MediaBlock({ message }) {
   )
 }
 
-function Bubble({ message }) {
+function Translation({ translation, force }) {
+  const [manual, setManual] = useState(null)
+  if (!translation?.en) return null
+  const shown = manual === null ? force : manual
+  return (
+    <div className="mt-1">
+      <button type="button" className="text-[11px] text-[#0E7C75]" onClick={() => setManual(!shown)}>
+        {shown ? 'Hide translation' : `Translate (${translation.lang})`}
+      </button>
+      {shown && (
+        <div className="mt-1 whitespace-pre-wrap border-l-2 border-[#53bdeb] pl-2 text-[13px]">
+          <span className="block text-[10px] uppercase tracking-wide text-[#667781]">English</span>
+          {translation.en}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Bubble({ message, translateAll }) {
   if (message.direction === 'note' || message.direction === 'held') {
     return (
       <div className="flex justify-center">
@@ -114,10 +143,12 @@ function Bubble({ message }) {
         )}
         <MediaBlock message={message} />
         {showBody ? <MessageText text={message.text} /> : null}
+        <Translation translation={message.translation} force={translateAll} />
         {message.transcript && (
           <div className="mt-1 border-l-2 border-[#0E7C75] pl-2 text-[13px]">
             <span className="block text-[10px] uppercase tracking-wide text-[#667781]">Transcript</span>
             {message.transcript}
+            <Translation translation={message.transcript_translation} force={translateAll} />
           </div>
         )}
         <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
@@ -135,6 +166,9 @@ export default function ConversationsPage() {
   const [search, setSearch] = useState(params.get('q') || '')
   const [debounced, setDebounced] = useState(search)
   const [scope, setScope] = useState(active)
+  const [translateAll, setTranslateAll] = useState(() => {
+    try { return sessionStorage.getItem(`clara-tr:${active}`) === '1' } catch { return false }
+  })
   const [before, setBefore] = useState(null)
   const [older, setOlder] = useState([])
   const scroller = useRef(null)
@@ -143,6 +177,7 @@ export default function ConversationsPage() {
     setScope(active)
     setBefore(null)
     setOlder([])
+    try { setTranslateAll(sessionStorage.getItem(`clara-tr:${active}`) === '1') } catch { setTranslateAll(false) }
   }
 
   useEffect(() => {
@@ -181,6 +216,13 @@ export default function ConversationsPage() {
       scroller.current.scrollTop = scroller.current.scrollHeight
     }
   }, [messages, active, before])
+
+  const hasTranslation = messages.some((message) => message.translation?.en || message.transcript_translation?.en)
+
+  function toggleTranslateAll(checked) {
+    setTranslateAll(checked)
+    try { sessionStorage.setItem(`clara-tr:${active}`, checked ? '1' : '0') } catch { /* private mode */ }
+  }
 
   const rows = conversations.data?.results || []
   const selected = rows.find((row) => row.number === active) || (active ? { number: active, name: phoneLabel(active) } : null)
@@ -243,10 +285,16 @@ export default function ConversationsPage() {
               <button type="button" className="md:hidden p-1" onClick={() => openConversation('')} aria-label="Back">
                 <ChevronLeft className="h-5 w-5" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="font-semibold truncate">{selected.name || phoneLabel(selected.number)}</p>
                 <p className="text-xs text-muted-foreground font-mono">{phoneLabel(selected.number)}{selected.window_open ? ' · 24h window open' : selected.last_inbound_at ? ' · 24h window closed' : ''}</p>
               </div>
+              {hasTranslation && (
+                <label className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <input type="checkbox" checked={translateAll} onChange={(event) => toggleTranslateAll(event.target.checked)} />
+                  Translate all
+                </label>
+              )}
             </header>
             <div ref={scroller} className="chat-wallpaper flex-1 overflow-y-auto px-3 py-4 md:px-8 space-y-2">
               {thread.data?.has_more && (
@@ -263,7 +311,7 @@ export default function ConversationsPage() {
                     {key && key !== previous && (
                       <div className="flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1 text-[11px] text-[#54656f]">{formatDay(message.ts)}</span></div>
                     )}
-                    <Bubble message={message} />
+                    <Bubble message={message} translateAll={translateAll} />
                   </div>
                 )
               })}

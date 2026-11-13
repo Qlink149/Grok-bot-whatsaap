@@ -50,4 +50,5 @@ def ensure_indexes() -> None:
     db.contacts.create_index("number", unique=True)
     db.status_events.create_index("dedupe_key", unique=True)
     db.status_events.create_index("message_id")
+    db.translations.create_index("key", unique=True)
     _indexed = True

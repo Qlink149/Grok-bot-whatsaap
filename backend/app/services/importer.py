@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
+from app.services.media import archive_remote_media
 from app.services.normalize import normalize_log_record
 from app.services.repository import upsert_message
+from app.services.translate import remember_message
+
+logger = logging.getLogger(__name__)
 
 
 def load_jsonl(path: str | Path) -> tuple[list[dict], list[dict]]:
@@ -40,7 +45,12 @@ def import_records(records: list, source: str = "import") -> dict:
                 errors += 1
                 error_rows.append({"index": index, "error": "could not read direction and number"})
                 continue
+            message = archive_remote_media(message)
             action = upsert_message(message)
+            try:
+                remember_message(message)
+            except Exception:
+                logger.exception("Translation skipped during ingest")
         except Exception as exc:  # noqa: BLE001 — one bad line should not abort a log import
             errors += 1
             error_rows.append({"index": index, "error": str(exc)})

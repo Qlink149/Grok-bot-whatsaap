@@ -10,7 +10,9 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
 from app.db import ensure_indexes, get_db
+from app.services.caption import visible_caption
 from app.services.normalize import NormalizedMessage, StatusUpdate, as_utc, normalize_number
+from app.services.translate import attach_translations
 from app.storage.factory import get_storage
 
 logger = logging.getLogger(__name__)
@@ -216,28 +218,40 @@ def _iso(value) -> str | None:
 
 
 def _playback_url(media: dict) -> str | None:
+    """Playable URL only after the file is in our storage. Temporary host links stay on original_url."""
+    if not media.get("stored"):
+        return None
     key = media.get("storage_key")
-    if media.get("stored") and key:
+    source = media.get("source_url")
+    if key:
         try:
             storage = get_storage()
         except ValueError:
             storage = None
         if storage is not None and hasattr(storage, "url_for"):
             try:
-                return storage.url_for(key)
+                signed = storage.url_for(key)
+                if signed:
+                    return signed
             except Exception:
                 logger.exception("Could not sign a Backblaze download URL")
-    return media.get("url")
+    stored_url = media.get("url")
+    if stored_url and stored_url != source:
+        return stored_url
+    return None
 
 
 def serialize_message(doc: dict) -> dict:
     media = doc.get("media") if isinstance(doc.get("media"), dict) else None
     public_media = None
     kind = (media or {}).get("kind") or (doc.get("type") if doc.get("type") in {"image", "audio", "video", "document"} else None)
+    stored = bool((media or {}).get("stored") and (media or {}).get("storage_key"))
+    original_url = (media or {}).get("source_url") if media else None
     if kind:
         public_media = {
             "kind": kind,
             "url": _playback_url(media or {}),
+            "original_url": original_url,
             "filename": (media or {}).get("filename"),
             "content_type": (media or {}).get("content_type"),
             "media_id": (media or {}).get("media_id"),
@@ -251,7 +265,12 @@ def serialize_message(doc: dict) -> dict:
         "number": doc.get("number"),
         "name": doc.get("name"),
         "type": doc.get("type"),
-        "text": doc.get("text") or "",
+        "text": visible_caption(
+            doc.get("text") or "",
+            stored=stored,
+            source_url=original_url,
+            filename=(media or {}).get("filename") if media else None,
+        ),
         "transcript": doc.get("transcript"),
         "template": doc.get("template"),
         "template_params": doc.get("template_params") or [],
@@ -326,7 +345,12 @@ def list_messages(number: str, limit: int = 50, before: datetime | None = None, 
     has_more = len(rows) > limit
     rows = rows[:limit]
     rows.reverse()
-    return {"messages": [serialize_message(doc) for doc in rows], "has_more": has_more}
+    messages = [serialize_message(doc) for doc in rows]
+    try:
+        attach_translations(messages)
+    except Exception:
+        logger.exception("Translation lookup skipped")
+    return {"messages": messages, "has_more": has_more}
 
 
 def list_contacts(q: str = "", page: int = 1, limit: int = 50, db=None) -> dict:
